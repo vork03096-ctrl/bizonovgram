@@ -1,0 +1,72 @@
+<!DOCTYPE html><html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>BizonovGram</title><style>
+:root{--bg:#0f1720;--p:#17212b;--p2:#1f2c39;--t:#e8eef5;--m:#8a9bb0;--a:#4aa3ff;--r:#ff6b6b}
+*{box-sizing:border-box}body{margin:0;font:15px system-ui,sans-serif;background:var(--bg);color:var(--t)}
+button,input,select{font:inherit;border-radius:8px;border:1px solid #2c3b4b;background:var(--p2);color:var(--t);padding:8px 10px}
+button{cursor:pointer;background:var(--a);color:#06121f;border:0;font-weight:600}button.g{background:var(--p2);color:var(--t);border:1px solid #2c3b4b}button.d{background:var(--r)}button.s{padding:4px 8px;font-size:13px}
+#auth{max-width:340px;margin:12vh auto;padding:20px;background:var(--p);border-radius:14px;display:flex;flex-direction:column;gap:10px}
+#app{display:none;height:100vh;flex-direction:column}header{display:flex;gap:8px;padding:8px;background:var(--p);align-items:center;flex-wrap:wrap}header b{margin-right:auto}
+main{flex:1;display:flex;min-height:0}.side{width:290px;background:var(--p);overflow:auto;border-right:1px solid #243242}.side input{width:calc(100% - 16px);margin:8px}
+.u{padding:10px 12px;cursor:pointer;border-bottom:1px solid #1d2a38}.u:hover,.u.on{background:var(--p2)}.u small{display:block;color:var(--m)}
+.chat{flex:1;display:flex;flex-direction:column;min-width:0}#msgs{flex:1;overflow:auto;padding:12px;display:flex;flex-direction:column;gap:6px}
+.m{max-width:75%;padding:8px 11px;border-radius:12px;background:var(--p2);word-wrap:break-word;white-space:pre-wrap}.m.me{align-self:flex-end;background:#2b5a8a}
+form.send{display:flex;gap:8px;padding:8px;background:var(--p)}form.send input{flex:1}
+.pane{display:none;flex:1;overflow:auto;padding:14px}.card{background:var(--p);border-radius:12px;padding:14px;margin-bottom:14px}
+.num{font-size:24px;font-weight:700;letter-spacing:1px}.tag{display:inline-block;padding:2px 9px;border-radius:99px;font-size:12px;font-weight:700;color:#06121f;margin-right:6px}
+.common{background:#9aa7b4}.rare{background:#4aa3ff}.epic{background:#b57bff}.legendary{background:#ffb02e}.exclusive{background:#ff5c8a}.col{background:#3ddc97}
+table{width:100%;border-collapse:collapse;font-size:13px}td,th{padding:6px;border-bottom:1px solid #243242;text-align:left;vertical-align:middle}
+.row{display:flex;gap:6px;flex-wrap:wrap;margin:8px 0;align-items:center}.row input,.row select{max-width:150px}.sub{display:flex;gap:6px;margin-bottom:10px;flex-wrap:wrap}.ov{overflow-x:auto}
+#err{color:var(--r);min-height:18px}@media(max-width:700px){.side{width:100%;display:block}.chat{display:none}main.chatting .side{display:none}main.chatting .chat{display:flex}}
+</style></head><body>
+<div id="auth"><h2 style="margin:0">BizonovGram</h2><input id="lu" placeholder="Логин" autocomplete="username"><input id="lp" type="password" placeholder="Пароль" autocomplete="current-password">
+<button onclick="auth('login')">Войти</button><button class="g" onclick="auth('register')">Регистрация</button><div id="err"></div></div>
+<div id="app"><header><b>BizonovGram</b><button class="g s" onclick="tab('chats')">Чаты</button><button class="g s" onclick="tab('prof')">Профиль</button><button class="g s" id="ownBtn" style="display:none" onclick="tab('own')">Управление номерами</button><button class="g s" onclick="logout()">Выход</button></header>
+<main id="main"><div class="pane" id="p-chats" style="padding:0;display:flex"><div class="side"><input id="q" placeholder="Поиск: логин или номер" oninput="loadUsers()"><div id="ul"></div></div>
+<div class="chat"><div id="who" style="padding:10px;background:var(--p2);cursor:pointer" onclick="openProfile(cur)">Выберите чат</div><div id="msgs"></div>
+<form class="send" onsubmit="sendMsg(event)"><input id="mt" placeholder="Сообщение" autocomplete="off"><button>→</button></form></div></div>
+<div class="pane" id="p-prof"></div>
+<div class="pane" id="p-own"><div class="sub"><button class="g s" onclick="ow('series')">Серии</button><button class="g s" onclick="ow('numbers')">Номера</button><button class="g s" onclick="ow('history')">История</button></div><div id="ow"></div></div></main></div>
+<script>
+const $=id=>document.getElementById(id),esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const RN={common:'Common — обычный',rare:'Rare — редкий',epic:'Epic — эпический',legendary:'Legendary — легендарный',exclusive:'Exclusive — эксклюзивный'};
+const RAR=Object.keys(RN),dt=t=>t?new Date(t).toLocaleString('ru'):'—';
+let me,cur=null,timer,SER=[];
+async function api(m,u,b){const r=await fetch(u,{method:m,headers:{'Content-Type':'application/json'},body:b?JSON.stringify(b):undefined});const d=await r.json().catch(()=>({}));if(!r.ok)throw new Error(d.error||'Ошибка');return d}
+const run=async f=>{try{await f()}catch(e){alert(e.message)}};
+async function auth(k){try{me=await api('POST','/api/'+k,{username:$('lu').value,password:$('lp').value});start()}catch(e){$('err').textContent=e.message}}
+async function logout(){await api('POST','/api/logout');location.reload()}
+async function boot(){try{me=await api('GET','/api/me');start()}catch{}}
+function start(){$('auth').style.display='none';$('app').style.display='flex';$('ownBtn').style.display=me.role==='owner'?'':'none';tab('chats');loadUsers();clearInterval(timer);timer=setInterval(()=>{if(cur)loadMsgs()},3000)}
+function tab(t){['chats','prof','own'].forEach(x=>$('p-'+x).style.display=x===t?'flex':'none');if(t==='prof')renderProfile(me.id,$('p-prof'));if(t==='own'){ow('series')}if(t!=='chats')$('p-'+t).style.flexDirection='column'}
+function numCard(n){if(!n)return'<div style="color:var(--m)">Виртуальный номер не назначен</div>';
+return`<div class="num">${esc(n.display)}</div><div class="row"><span class="tag ${n.rarity}">${esc(RN[n.rarity])}</span>${n.collectible?'<span class="tag col">★ Коллекционный номер</span>':''}</div><div style="color:var(--m)">Получен: ${dt(n.assigned_at)}</div>`}
+async function renderProfile(id,el){const u=await api('GET','/api/users/'+id);el.innerHTML=`<div class="card"><h2 style="margin-top:0">${esc(u.username)} ${u.role==='owner'?'<span class="tag exclusive">OWNER</span>':''}</h2>${numCard(u.number)}<p style="color:var(--m);font-size:12px">Номер виртуальный: только идентификатор в BizonovGram, не для звонков и SMS.</p><div style="color:var(--m)">Регистрация: ${dt(u.created)}</div></div>`}
+async function openProfile(u){if(!u)return;tab('prof');renderProfile(u.id,$('p-prof'))}
+async function loadUsers(){const us=await api('GET','/api/users?q='+encodeURIComponent($('q').value));$('ul').innerHTML=us.map(u=>`<div class="u ${cur&&cur.id===u.id?'on':''}" data-id="${u.id}"><b>${esc(u.username)}</b><small>${u.number?esc(u.number.display)+(u.number.collectible?' ★':''):'без номера'}</small></div>`).join('')||'<div class="u">Никого не найдено</div>';
+document.querySelectorAll('.u[data-id]').forEach(e=>e.onclick=()=>{cur=us.find(x=>x.id==e.dataset.id);$('main').classList.add('chatting');$('who').textContent=cur.username+(cur.number?' · '+cur.number.display:'')+'  (профиль)';loadMsgs();loadUsers()})}
+async function loadMsgs(){if(!cur)return;const ms=await api('GET','/api/messages/'+cur.id),b=$('msgs'),bot=b.scrollHeight-b.scrollTop-b.clientHeight<60;b.innerHTML=ms.map(m=>`<div class="m ${m.from_id===me.id?'me':''}">${esc(m.text)}</div>`).join('');if(bot)b.scrollTop=b.scrollHeight}
+async function sendMsg(e){e.preventDefault();if(!cur||!$('mt').value.trim())return;await run(async()=>{await api('POST','/api/messages',{to:cur.id,text:$('mt').value});$('mt').value='';loadMsgs()})}
+// ---------- OWNER ----------
+const rOpts=(s)=>RAR.map(r=>`<option value="${r}" ${r===s?'selected':''}>${RN[r]}</option>`).join('');
+const sOpts=()=>SER.map(s=>`<option value="${s.id}">${esc(s.code)}</option>`).join('');
+async function ow(v){const el=$('ow');SER=await api('GET','/api/owner/series');
+if(v==='series'){el.innerHTML=`<div class="card ov"><h3 style="margin-top:0">Номерные серии</h3><table><tr><th>Код</th><th>Название</th><th>Формат</th><th>Цифр</th><th>Номеров</th><th></th></tr>${SER.map(s=>`<tr><td><b>${esc(s.code)}</b></td><td>${esc(s.label)}</td><td>${esc(s.format)}</td><td>${s.digits}</td><td>${s.used}</td><td><button class="s g" onclick="editSeries(${s.id})">Изменить</button> <button class="s d" onclick="delSeries(${s.id})">Удалить</button></td></tr>`).join('')}</table></div>
+<div class="card"><h3 style="margin-top:0">Новая серия</h3><div class="row"><input id="sc" placeholder="Код, напр. +90"><input id="sl" placeholder="Название"><input id="sd" type="number" placeholder="Цифр (4–15)"><input id="sf" placeholder="Формат, напр. ### ## ##"><button onclick="addSeries()">Создать</button></div><small style="color:var(--m)">Если указан формат — число цифр берётся из количества #.</small></div>`}
+if(v==='numbers'){el.innerHTML=`<div class="card"><h3 style="margin-top:0">Создать / сгенерировать</h3><div class="row"><select id="ns">${sOpts()}</select><input id="nd" placeholder="Цифры вручную"><select id="nr">${rOpts('common')}</select><label><input type="checkbox" id="nc"> коллекц.</label></div><div class="row"><button onclick="addNum()">Создать вручную</button><input id="gc" type="number" value="5" min="1" max="100" style="width:80px"><button onclick="genNum()">Сгенерировать</button></div></div>
+<div class="card ov"><div class="row"><select id="fs"><option value="">Все серии</option>${sOpts()}</select><select id="fst"><option value="">Любой статус</option><option value="free">Свободные</option><option value="reserved">Резерв</option><option value="assigned">Выданные</option></select><select id="fr"><option value="">Любая редкость</option>${rOpts('')}</select><input id="fq" placeholder="Номер/логин"><button onclick="listNums()">Найти</button></div><div id="nl"></div></div>`;listNums()}
+if(v==='history'){const h=await api('GET','/api/owner/history');el.innerHTML=`<div class="card ov"><h3 style="margin-top:0">История выдачи и смены</h3><table><tr><th>Время</th><th>Номер</th><th>Действие</th><th>Пользователь</th><th>Кем</th><th>Детали</th></tr>${h.map(x=>`<tr><td>${dt(x.ts)}</td><td>${esc(x.number)}</td><td>${esc(x.action)}</td><td>${esc(x.user_name||'')}</td><td>${esc(x.actor)}</td><td>${esc(x.details||'')}</td></tr>`).join('')}</table></div>`}}
+const addSeries=()=>run(async()=>{await api('POST','/api/owner/series',{code:$('sc').value.trim(),label:$('sl').value,digits:$('sd').value,format:$('sf').value.trim()});ow('series')});
+const delSeries=id=>confirm('Удалить серию?')&&run(async()=>{await api('DELETE','/api/owner/series/'+id);ow('series')});
+const editSeries=id=>{const s=SER.find(x=>x.id===id),l=prompt('Название',s.label);if(l===null)return;const f=s.used?s.format:prompt('Формат (#)',s.format);if(f===null)return;run(async()=>{await api('PUT','/api/owner/series/'+id,{label:l,format:f});ow('series')})};
+const addNum=()=>run(async()=>{await api('POST','/api/owner/numbers',{series_id:$('ns').value,digits:$('nd').value,rarity:$('nr').value,collectible:$('nc').checked});$('nd').value='';listNums()});
+const genNum=()=>run(async()=>{await api('POST','/api/owner/numbers/generate',{series_id:$('ns').value,count:$('gc').value,rarity:$('nr').value,collectible:$('nc').checked});listNums()});
+async function listNums(){const p=new URLSearchParams({series:$('fs').value,status:$('fst').value,rarity:$('fr').value,q:$('fq').value});const ns=await api('GET','/api/owner/numbers?'+p);
+$('nl').innerHTML=`<table><tr><th>Номер</th><th>Редкость</th><th>★</th><th>Статус</th><th>Владелец</th><th>Действия</th></tr>${ns.map(n=>`<tr><td><b>${esc(n.display)}</b></td><td><select onchange="patch(${n.id},{rarity:this.value})">${rOpts(n.rarity)}</select></td><td><input type="checkbox" ${n.collectible?'checked':''} onchange="patch(${n.id},{collectible:this.checked})"></td><td>${n.status==='free'?'свободен':n.status==='reserved'?'резерв':'выдан'}</td><td>${esc(n.username||'')}</td><td>
+${n.status==='assigned'?`<button class="s d" onclick="revoke(${n.id})">Забрать</button> `:`<button class="s g" onclick="patch(${n.id},{reserve:${n.status!=='reserved'}})">${n.status==='reserved'?'Снять резерв':'Резерв'}</button> `}
+${n.status!=='assigned'?`<button class="s" onclick="assign(${n.id})">Выдать</button> <button class="s d" onclick="delNum(${n.id})">✕</button>`:''}</td></tr>`).join('')||'<tr><td colspan=6>Пусто</td></tr>'}</table>`}
+const patch=(id,b)=>run(async()=>{await api('PATCH','/api/owner/numbers/'+id,b);listNums()});
+const assign=id=>{const u=prompt('Логин пользователя:');if(u)run(async()=>{await api('POST',`/api/owner/numbers/${id}/assign`,{username:u});listNums()})};
+const revoke=id=>confirm('Забрать номер?')&&run(async()=>{await api('POST',`/api/owner/numbers/${id}/revoke`);listNums()});
+const delNum=id=>confirm('Удалить номер?')&&run(async()=>{await api('DELETE','/api/owner/numbers/'+id);listNums()});
+boot();
+</script></body></html>

@@ -1,0 +1,8 @@
+{
+  "name": "bizonovgram",
+  "version": "2.0.0",
+  "description": "BizonovGram — мессенджер с системой виртуальных номеров",
+  "main": "server.js",
+  "scripts": { "start": "node server.js", "test": "node test.js" },
+  "engines": { "node": ">=22.5" }
+}

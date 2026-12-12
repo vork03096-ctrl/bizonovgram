@@ -1,0 +1,70 @@
+// Автотесты: node test.js  (использует временную БД)
+process.env.DB_PATH = require('path').join(require('os').tmpdir(), 'bg-test-' + Date.now() + '.db');
+process.env.OWNER_PASSWORD = 'ownerpass1';
+const assert = require('assert'), srv = require('./server.js');
+let ok = 0; const t = (n, c) => { assert(c, n); ok++; console.log('  ✓', n); };
+srv.listen(0, async () => {
+  const base = 'http://127.0.0.1:' + srv.address().port;
+  const call = async (ck, m, u, b) => { const r = await fetch(base + u, { method: m, headers: { 'Content-Type': 'application/json', cookie: ck || '' }, body: b && m !== 'GET' ? JSON.stringify(b) : undefined }); const d = await r.json(); return { s: r.status, d, ck: (r.headers.get('set-cookie') || '').split(';')[0] }; };
+  const login = async (u, p) => (await call('', 'POST', '/api/login', { username: u, password: p })).ck;
+  const reg = async (u) => (await call('', 'POST', '/api/register', { username: u, password: 'secret123' })).ck;
+  const O = await login('owner', 'ownerpass1'), A = await reg('alice'), B = await reg('bob');
+  const me = async (ck) => (await call(ck, 'GET', '/api/me')).d;
+  const alice = await me(A), bob = await me(B);
+  console.log('Защита OWNER-панели');
+  for (const [m, u] of [['GET', '/api/owner/series'], ['POST', '/api/owner/numbers'], ['GET', '/api/owner/history'], ['POST', '/api/owner/numbers/1/assign'], ['DELETE', '/api/owner/series/1']]) {
+    t(`без входа 401: ${m} ${u}`, (await call('', m, u, {})).s === 401);
+    t(`обычный пользователь 403: ${m} ${u}`, (await call(A, m, u, {})).s === 403);
+  }
+  console.log('Все номерные серии');
+  const series = (await call(O, 'GET', '/api/owner/series')).d;
+  t('13 серий', series.length === 13);
+  const created = {};
+  for (const s of series) {
+    const g = await call(O, 'POST', '/api/owner/numbers/generate', { series_id: s.id, count: 3, rarity: 'rare' });
+    t(`${s.code}: сгенерировано 3 номера, ${s.digits} цифр`, g.s === 200 && g.d.length === 3 && g.d.every(n => n.number.length === s.code.length + s.digits && n.number.startsWith(s.code)));
+    created[s.code] = g.d;
+  }
+  console.log('Создание вручную / уникальность');
+  const s7 = series.find(s => s.code === '+7');
+  const man = await call(O, 'POST', '/api/owner/numbers', { series_id: s7.id, digits: '9990001111', rarity: 'legendary', collectible: true });
+  t('ручное создание', man.s === 200 && man.d.number === '+79990001111' && man.d.collectible && man.d.rarity === 'legendary');
+  t('дубликат запрещён (409)', (await call(O, 'POST', '/api/owner/numbers', { series_id: s7.id, digits: '9990001111' })).s === 409);
+  t('неверная длина отклонена', (await call(O, 'POST', '/api/owner/numbers', { series_id: s7.id, digits: '123' })).s === 400);
+  t('неверная редкость отклонена', (await call(O, 'POST', '/api/owner/numbers', { series_id: s7.id, digits: '1234567890', rarity: 'mythic' })).s === 400);
+  console.log('Выдача и смена');
+  const a1 = await call(O, 'POST', `/api/owner/numbers/${man.d.id}/assign`, { username: 'alice' });
+  t('выдача alice', a1.s === 200 && a1.d.status === 'assigned' && a1.d.username === 'alice');
+  t('профиль показывает номер, редкость, ★, дату', (p => p.number.display.startsWith('+7 ') && p.number.rarity === 'legendary' && p.number.collectible && p.number.assigned_at)((await call(B, 'GET', '/api/users/' + alice.id)).d));
+  t('занятый номер нельзя выдать bob', (await call(O, 'POST', `/api/owner/numbers/${man.d.id}/assign`, { username: 'bob' })).s === 409);
+  const n2 = created['+44'][0];
+  t('смена номера alice', (await call(O, 'POST', `/api/owner/numbers/${n2.id}/assign`, { user_id: alice.id })).s === 200);
+  t('старый номер освобождён', (await call(O, 'GET', '/api/owner/numbers?q=9990001111')).d[0].status === 'free');
+  t('у alice новый номер', (await me(A)).number.number === n2.number);
+  console.log('Резерв / отзыв / редкость / коллекционный');
+  const n3 = created['+1'][0];
+  t('резерв', (await call(O, 'PATCH', '/api/owner/numbers/' + n3.id, { reserve: true })).d.status === 'reserved');
+  t('резерв нельзя при выданном', (await call(O, 'PATCH', '/api/owner/numbers/' + n2.id, { reserve: true })).s === 409);
+  t('смена редкости', (await call(O, 'PATCH', '/api/owner/numbers/' + n3.id, { rarity: 'exclusive' })).d.rarity === 'exclusive');
+  t('коллекционный вкл', (await call(O, 'PATCH', '/api/owner/numbers/' + n3.id, { collectible: true })).d.collectible === true);
+  t('выдача резервного bob', (await call(O, 'POST', `/api/owner/numbers/${n3.id}/assign`, { username: 'bob' })).s === 200);
+  t('отзыв у bob', (await call(O, 'POST', `/api/owner/numbers/${n3.id}/revoke`)).d.status === 'free' && (await me(B)).number === null);
+  t('удалить выданный нельзя', (await call(O, 'DELETE', '/api/owner/numbers/' + n2.id)).s === 409);
+  console.log('Поиск по номеру');
+  const q = (await call(B, 'GET', '/api/users?q=' + encodeURIComponent(n2.number))).d;
+  t('поиск пользователей по номеру', q.length === 1 && q[0].username === 'alice');
+  t('поиск по части номера', (await call(B, 'GET', '/api/users?q=' + n2.number.slice(3, 9))).d.some(u => u.username === 'alice'));
+  console.log('Серии: создание / изменение / удаление');
+  t('новая серия +90', (await call(O, 'POST', '/api/owner/series', { code: '+90', digits: 8 })).s === 200);
+  t('дубль серии 409', (await call(O, 'POST', '/api/owner/series', { code: '+90', digits: 8 })).s === 409);
+  const s90 = (await call(O, 'GET', '/api/owner/series')).d.find(s => s.code === '+90');
+  t('изменение формата пустой серии', (await call(O, 'PUT', '/api/owner/series/' + s90.id, { format: '## ## ## ##' })).s === 200);
+  t('удаление неиспользуемой серии', (await call(O, 'DELETE', '/api/owner/series/' + s90.id)).s === 200);
+  t('удаление используемой запрещено', (await call(O, 'DELETE', '/api/owner/series/' + s7.id)).s === 409);
+  console.log('История и мессенджер');
+  t('история ведётся', (await call(O, 'GET', '/api/owner/history')).d.some(h => h.action === 'changed'));
+  t('отправка сообщения', (await call(A, 'POST', '/api/messages', { to: bob.id, text: 'привет' })).s === 200);
+  t('получение сообщения', (await call(B, 'GET', '/api/messages/' + alice.id)).d[0].text === 'привет');
+  t('главная страница отдаётся', (await fetch(base + '/')).status === 200);
+  console.log(`\nГотово: ${ok} проверок пройдено`); process.exit(0);
+});
