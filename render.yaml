@@ -4,7 +4,7 @@ services:
     runtime: node
     plan: free
     buildCommand: echo "no build"
-    startCommand: node server.js
+    startCommand: node server (2).js
     envVars:
       - key: NODE_VERSION
         value: 22
